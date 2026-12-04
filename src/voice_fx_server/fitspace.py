@@ -1,9 +1,5 @@
 """The effect the fitter searches: 18 knobs in [0, 1] that become a chain of this service's steps.
 
-The fixed settings (first-order filters, the compressor's 4:1 at 5/80 ms, the chorus, the
-echo's 120 ms, Freeverb's damping) are those of the plugin test that was rated by ear on
-2026-12-04; only the pitch range differs (Praat here, WORLD there).
-
 Every block has a strength, which is simply where its main knob stands (0 = off): the pitch
 range, how far the high-pass is up or the low-pass down, the peak's gain either way, each
 effect's mix. A block weaker than ``ACTIVE`` is switched off outright, so a block counted as
@@ -127,25 +123,24 @@ def to_chain(u: np.ndarray, rate: int, with_voice: bool = True, pitch: float | N
     if low >= ACTIVE or high >= ACTIVE:
         chain.append({"type": "band", "low_hz": _log(k["low"], 20, 2500) if low >= ACTIVE else 0.0,
                       "high_hz": _log(k["high"], 1000, max(1001.0, min(11000.0, top))) if high >= ACTIVE else 0.0,
-                      "order": 1.0})
+                      "order": 2.0})
     if "peak" in on:
         chain.append({"type": "peak", "freq": _log(k["peak_freq"], 200, max(201.0, min(6000.0, 0.9 * top))),
                       "gain_db": -18 + 36 * k["peak_gain"], "q": 1.0})
     if "compress" in on:
-        chain.append({"type": "compress", "threshold_db": -40 * k["comp"], "ratio": 4.0, "attack_ms": 5.0,
-                      "release_ms": 80.0})
+        chain.append({"type": "compress", "threshold_db": -40 * k["comp"], "ratio": 4.0, "ms": 30.0})
     if "drive" in on:
         chain.append({"type": "drive", "amount": 0.2 * 40 ** k["drive"]})
     if "crush" in on:
         chain.append({"type": "crush", "bits": 16 - 10 * k["bits"], "rate": 48000.0})
     if "chorus" in on:
-        chain.append({"type": "chorus", "rate_hz": 0.8, "depth": 0.25, "delay_ms": 7.0, "feedback": 0.0,
+        chain.append({"type": "chorus", "voices": 2.0, "delay_ms": 7.0, "depth_ms": 2.0, "rate_hz": 0.8,
                       "mix": 0.7 * k["chorus"]})
     if "echo" in on:
         chain.append({"type": "echo", "delay_ms": 120.0, "feedback": 0.25, "mix": 0.5 * k["echo"]})
     if "reverb" in on:
-        chain.append({"type": "reverb", "room_size": float(k["reverb_size"]), "damping": 0.5,
-                      "mix": 0.6 * k["reverb_mix"]})
+        chain.append({"type": "reverb", "seconds": _log(k["reverb_size"], 0.2, 3.0), "damping": 0.5,
+                      "mix": 0.6 * k["reverb_mix"], "predelay_ms": 10.0})
     if "noise" in on:
         chain.append({"type": "noise", "level_db": -70 + 45 * k["noise"]})
     return [{key: (round(v, 3) if isinstance(v, float) and not math.isnan(v) else v) for key, v in step.items()}

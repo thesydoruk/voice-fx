@@ -9,21 +9,7 @@ from scipy.signal import sosfilt, welch
 from test_app import RATE, median_pitch, voice, wav_bytes
 
 from voice_fx_server.effect import EffectParams, creature
-from voice_fx_server.steps import STEPS, check_chain, run_chain
-
-
-def shelf_sos(kind: str, freq: float, gain_db: float, rate: int) -> np.ndarray:
-    """RBJ cookbook shelf, slope 1: the filter the creature effect used before pedalboard."""
-    a = 10 ** (gain_db / 40)
-    w = 2 * math.pi * freq / rate
-    alpha = math.sin(w) / 2 * math.sqrt(2)
-    c, root = math.cos(w), 2 * math.sqrt(a) * alpha
-    sign = 1 if kind == "low" else -1
-    b = [a * ((a + 1) - sign * (a - 1) * c + root), sign * 2 * a * ((a - 1) - sign * (a + 1) * c),
-         a * ((a + 1) - sign * (a - 1) * c - root)]
-    d = [(a + 1) + sign * (a - 1) * c + root, -sign * 2 * ((a - 1) + sign * (a + 1) * c),
-         (a + 1) + sign * (a - 1) * c - root]
-    return np.array([[*(x / d[0] for x in b), *(x / d[0] for x in d)]])
+from voice_fx_server.steps import STEPS, check_chain, run_chain, shelf_sos
 
 
 def old_creature(samples: np.ndarray, rate: int, p: EffectParams) -> np.ndarray:
@@ -48,7 +34,7 @@ def old_creature(samples: np.ndarray, rate: int, p: EffectParams) -> np.ndarray:
 
 
 #: Steps that resynthesise through Praat's "Change gender", which is not repeatable sample for sample.
-PRAAT_RESYNTHESIS = {"voice"}
+PRAAT_RESYNTHESIS = {"voice", "double"}
 
 
 def band_share(wave: np.ndarray, low: float, high: float) -> float:
@@ -118,7 +104,7 @@ def test_whisper_replaces_the_voice_with_breath():
 
 def test_reverb_leaves_a_tail_after_the_voice_stops():
     source = np.concatenate([voice(seconds=0.5), np.zeros(RATE // 2)])
-    out = run_chain(source, RATE, check_chain([{"type": "reverb", "room_size": 0.8, "mix": 0.5}]))
+    out = run_chain(source, RATE, check_chain([{"type": "reverb", "seconds": 1.5, "mix": 0.5}]))
     assert np.sqrt(np.mean(out[-RATE // 4 :] ** 2)) > 1e-3
 
 
@@ -146,4 +132,4 @@ def test_the_route_runs_a_chain_and_refuses_a_bad_one(client):
 
 def test_info_lists_the_steps(client):
     steps = client.get("/info").json()["steps"]
-    assert set(steps) == set(STEPS) and steps["reverb"]["room_size"]["default"] == 0.5
+    assert set(steps) == set(STEPS) and steps["reverb"]["seconds"]["default"] == 1.2

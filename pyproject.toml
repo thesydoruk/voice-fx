@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voice-fx-server"
-version = "0.4.0"
-description = "Voice effects for TTS takes as chains of Praat and pedalboard steps, acoustic measures of a take, and effects fitted to original takes by their AFx-Rep style"
+version = "0.5.0"
+description = "Voice effects for TTS takes as chains of Praat and numpy/scipy steps, acoustic measures of a take, and effects fitted to original takes by their AFx-Rep style"
 readme = "README.md"
-# Praat (pitch and formant work) and pedalboard (filters and effects) are GPL; so is this service.
+# Praat, which does the formant and pitch work, is GPL; so is this service.
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.11"
 dependencies = [
@@ -18,7 +18,6 @@ dependencies = [
   "scipy>=1.11",
   "soundfile>=0.12",
   "praat-parselmouth>=0.4.5",
-  "pedalboard>=0.9.16",
 ]
 
 [project.optional-dependencies]

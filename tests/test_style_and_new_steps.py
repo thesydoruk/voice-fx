@@ -2,7 +2,6 @@ import numpy as np
 import pytest
 from test_app import RATE, voice
 
-from voice_fx_server import pbsteps
 from voice_fx_server.steps import check_chain, run_chain
 
 
@@ -14,7 +13,9 @@ def level_at(wave: np.ndarray, freq: float) -> float:
 def test_peak_boosts_around_its_frequency():
     t = np.arange(RATE) / RATE
     tones = 0.1 * (np.sin(2 * np.pi * 1000 * t) + np.sin(2 * np.pi * 4000 * t))
-    out = pbsteps.peak(tones, RATE, {"freq": 1000.0, "gain_db": 12.0, "q": 2.0})
+    from voice_fx_server.filters import peak
+
+    out = peak(tones, RATE, {"freq": 1000.0, "gain_db": 12.0, "q": 2.0})
     assert 20 * np.log10(level_at(out, 1000) / level_at(tones, 1000)) == pytest.approx(12.0, abs=0.5)
     assert 20 * np.log10(level_at(out, 4000) / level_at(tones, 4000)) == pytest.approx(0.0, abs=1.0)
 

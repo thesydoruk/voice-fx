@@ -78,8 +78,7 @@ def test_inputs_are_checked():
 
 def test_fit_finds_the_band_of_a_telephone_original():
     clean = [voice(110.0, 1.2), voice(140.0, 1.0)]
-    # One first-order stage per side: the band the fitter itself can make.
-    phone = check_chain([{"type": "band", "low_hz": 400, "high_hz": 2800, "order": 1}])
+    phone = check_chain([{"type": "band", "low_hz": 400, "high_hz": 2800, "order": 2}])
     originals = [(run_chain(voice(125.0, 1.1), RATE, phone), RATE), (run_chain(voice(150.0, 0.9), RATE, phone), RATE)]
     seen = []
     result = fit(originals, [(x, RATE) for x in clean], FitOptions(iterations=15, population=8),
@@ -88,11 +87,13 @@ def test_fit_finds_the_band_of_a_telephone_original():
     check_chain(result["chain"])
     assert seen[-1]["stage"] == "search" and seen[-1]["iteration"] == len(result["history"])
     assert result["fitter"] == "cma-sparse-1" and result["rate"] == RATE
-    # The band-energy stand-in cannot tell a gentle band from ring modulation, so which
-    # blocks an open search keeps is up to the seed; with the choice narrowed it is the band.
+    # The band-energy stand-in cannot tell a band from a peak or a chorus, and the pitch block
+    # runs Praat's "Change gender", which is not repeatable, so an open search keeps different
+    # blocks from run to run. Left only the band, the search must find it.
     narrowed = fit(originals, [(x, RATE) for x in clean],
-                   FitOptions(iterations=15, population=8, blocks=("band", "peak")), embedder=bands)
+                   FitOptions(iterations=15, population=8, blocks=("band",)), embedder=bands)
     assert "band" in narrowed["blocks"]
+    assert narrowed["distance"]["after"] < 0.5 * narrowed["distance"]["before"]
 
 
 def test_fit_can_be_cancelled():
@@ -110,8 +111,7 @@ def test_options_are_checked():
 
 
 def test_fit_keeps_to_the_allowed_blocks_and_a_fixed_pitch():
-    # One first-order stage per side: the band the fitter itself can make.
-    phone = check_chain([{"type": "band", "low_hz": 400, "high_hz": 2800, "order": 1}])
+    phone = check_chain([{"type": "band", "low_hz": 400, "high_hz": 2800, "order": 2}])
     originals = [(run_chain(voice(125.0, 1.1), RATE, phone), RATE)]
     result = fit(originals, [(voice(110.0, 1.2), RATE)],
                  FitOptions(iterations=8, population=8, blocks=("peak", "reverb"), pitch_range=0.0), embedder=bands)

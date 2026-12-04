@@ -8,9 +8,8 @@ Every step keeps the number of samples. After the last step the loudness (RMS) o
 is restored and peaks are kept under full scale. Steps that use noise draw it from a fixed
 seed, so the same input and chain always give the same output.
 
-Who does what: Praat the pitch and vocal-tract work (``voice``, ``whisper``: "Change gender",
-LPC), which no audio-effect library offers; numpy the two one-liners pedalboard has no class
-for (``ring``, ``noise``); Spotify's pedalboard everything else (``pbsteps.py``).
+The pitch and vocal-tract work is Praat's ("Change gender", LPC); the rest is filters,
+delays and sums.
 """
 
 from __future__ import annotations
@@ -22,9 +21,10 @@ from dataclasses import dataclass
 import numpy as np
 import parselmouth
 from parselmouth.praat import call
-from scipy.signal import lfilter
+from scipy.signal import butter, fftconvolve, lfilter, sosfilt
 
-from . import pbsteps
+from . import filters
+from .filters import shelf_sos  # noqa: F401 - re-exported for callers of the old place
 
 #: The pitch search range Praat is given (Hz).
 PITCH_FLOOR, PITCH_CEILING = 60.0, 500.0
@@ -49,36 +49,36 @@ STEPS: dict[str, dict[str, Param]] = {
     # Noise shaped by the voice's own spectral envelope (LPC): the same words, whispered.
     # ``level_db`` is the whisper against the input's loudness, ``dry`` scales the voice kept.
     "whisper": {"level_db": Param(-12.0, -60.0, 12.0), "dry": Param(1.0, 0.0, 1.0)},
-    # Two copies a few cents above and below (Rubber Band), a little late: one throat becomes several.
+    # Two copies a few cents above and below, a little late: one throat becomes several.
     "double": {"cents": Param(12.0, 0.0, 100.0), "delay_ms": Param(18.0, 0.0, 80.0), "level_db": Param(-6.0, -60.0, 6.0)},
     # Ring modulation: the metallic, inhuman buzz of a speaker grille.
     "ring": {"freq": Param(50.0, 1.0, 2000.0), "mix": Param(0.5, 0.0, 1.0)},
-    # A delay of a few milliseconds fed back on itself: a short resonating tube or a metal body.
+    # Feedback comb: a short resonating tube or a metal body.
     "comb": {"delay_ms": Param(4.0, 0.3, 50.0), "feedback": Param(0.6, 0.0, 0.95), "mix": Param(0.5, 0.0, 1.0)},
     # Fewer bits and a lower sample rate (sample and hold): a cheap digital voice.
     "crush": {"bits": Param(8.0, 2.0, 16.0), "rate": Param(8000.0, 1000.0, 48000.0)},
-    # High-pass at ``low_hz``, low-pass at ``high_hz`` (0 leaves that side open), each ``order``
-    # first-order stages: 6 dB per octave per stage.
+    # Butterworth high-pass at ``low_hz`` and low-pass at ``high_hz``; 0 leaves that side open.
     "band": {"low_hz": Param(0.0, 0.0, 8000.0), "high_hz": Param(0.0, 0.0, 20000.0), "order": Param(4.0, 1.0, 8.0)},
-    # A shelf; ``kind`` is "low" or "high".
-    "shelf": {"freq": Param(1000.0, 20.0, 16000.0), "gain_db": Param(0.0, -24.0, 24.0), "q": Param(0.707, 0.1, 10.0)},
-    # A peak: ``gain_db`` around ``freq``, narrower as ``q`` grows.
+    # An RBJ shelf; ``kind`` is "low" or "high".
+    "shelf": {"freq": Param(1000.0, 20.0, 16000.0), "gain_db": Param(0.0, -24.0, 24.0)},
+    # An RBJ peak: ``gain_db`` around ``freq``, narrower as ``q`` grows.
     "peak": {"freq": Param(1000.0, 20.0, 16000.0), "gain_db": Param(0.0, -24.0, 24.0), "q": Param(1.0, 0.1, 10.0)},
-    # A copy on a delay that sways (``rate_hz``, ``depth``) around ``delay_ms``: a smeared crowd.
-    "chorus": {"rate_hz": Param(0.8, 0.05, 8.0), "depth": Param(0.25, 0.0, 1.0), "delay_ms": Param(7.0, 1.0, 40.0),
-               "feedback": Param(0.0, -0.95, 0.95), "mix": Param(0.5, 0.0, 1.0)},
+    # Copies of the voice on delays that sway (``rate_hz``, ``depth_ms`` around ``delay_ms``),
+    # each voice at its own phase: one speaker becomes a slightly smeared crowd.
+    "chorus": {"voices": Param(2.0, 1.0, 6.0), "delay_ms": Param(7.0, 1.0, 40.0), "depth_ms": Param(2.0, 0.0, 10.0),
+               "rate_hz": Param(0.8, 0.05, 8.0), "mix": Param(0.5, 0.0, 1.0)},
     # Soft saturation (tanh) of the peak-normalised signal; near 0 is clean.
     "drive": {"amount": Param(1.2, 0.01, 8.0)},
-    # A compressor on the peak-normalised signal.
-    "compress": {"threshold_db": Param(-20.0, -60.0, 0.0), "ratio": Param(4.0, 1.0, 20.0),
-                 "attack_ms": Param(5.0, 0.1, 200.0), "release_ms": Param(80.0, 1.0, 2000.0)},
+    # A plain compressor on the peak-normalised signal.
+    "compress": {"threshold_db": Param(-20.0, -60.0, 0.0), "ratio": Param(4.0, 1.0, 20.0), "ms": Param(20.0, 1.0, 500.0)},
     # White noise against the input's loudness (hiss of a radio set).
     "noise": {"level_db": Param(-40.0, -90.0, 0.0)},
-    # Repeats ``delay_ms`` apart, each ``feedback`` times the one before; ``mix`` crossfades.
+    # Repeats ``delay_ms`` apart, each ``feedback`` times the one before.
     "echo": {"delay_ms": Param(250.0, 10.0, 1500.0), "feedback": Param(0.35, 0.0, 0.9), "mix": Param(0.3, 0.0, 1.0)},
-    # A room (Freeverb): ``room_size`` sets how long it rings, ``damping`` how soon the highs die,
-    # ``mix`` the wet level (the dry one drops by half of it).
-    "reverb": {"room_size": Param(0.5, 0.0, 1.0), "damping": Param(0.5, 0.0, 1.0), "mix": Param(0.25, 0.0, 1.0)},
+    # A synthetic room: decaying noise as the impulse response; ``seconds`` is the RT60,
+    # ``damping`` makes the highs die sooner.
+    "reverb": {"seconds": Param(1.2, 0.1, 8.0), "damping": Param(0.5, 0.0, 1.0), "mix": Param(0.25, 0.0, 1.0),
+               "predelay_ms": Param(10.0, 0.0, 200.0)},
 }
 SHELF_KINDS = ("low", "high")
 
@@ -123,6 +123,10 @@ def _fit(values: np.ndarray, length: int) -> np.ndarray:
     return values[:length] if len(values) >= length else np.pad(values, (0, length - len(values)))
 
 
+def _delay(x: np.ndarray, samples: int) -> np.ndarray:
+    return np.concatenate([np.zeros(samples), x[: len(x) - samples]]) if samples > 0 else x
+
+
 def _median_pitch(sound: parselmouth.Sound) -> float:
     track = sound.to_pitch(pitch_floor=PITCH_FLOOR, pitch_ceiling=PITCH_CEILING)
     median = call(track, "Get quantile", 0, 0, 0.5, "Hertz")
@@ -159,9 +163,63 @@ def _whisper(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
     return x * p["dry"] + whispered * (_rms(x) / level) * 10 ** (p["level_db"] / 20)
 
 
+def _double(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    sound = parselmouth.Sound(x, sampling_frequency=rate)
+    median = _median_pitch(sound)
+    gain = 10 ** (p["level_db"] / 20)
+    out = x.copy()
+    for sign, late in ((1, 1.0), (-1, 1.6)):
+        copy = _change_gender(sound, 1.0, median * 2 ** (sign * p["cents"] / 1200), 1.0, len(x)) if median else x
+        out = out + _delay(copy, int(rate * p["delay_ms"] * late / 1000)) * gain
+    return out
+
+
 def _ring(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
     carrier = np.sin(2 * np.pi * p["freq"] * np.arange(len(x)) / rate)
     return x * ((1 - p["mix"]) + p["mix"] * carrier)
+
+
+def _comb(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    lag = max(1, round(rate * p["delay_ms"] / 1000))
+    a = np.zeros(lag + 1)
+    a[0], a[lag] = 1.0, -p["feedback"]
+    wet = lfilter([1.0 - p["feedback"]], a, x)
+    return (1 - p["mix"]) * x + p["mix"] * wet
+
+
+def _crush(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    if p["rate"] < rate:
+        held = np.floor(np.arange(len(x)) * p["rate"] / rate) * rate / p["rate"]
+        x = x[np.minimum(np.round(held).astype(int), len(x) - 1)]
+    peak = float(np.max(np.abs(x))) or 1.0
+    levels = 2 ** (p["bits"] - 1)
+    return np.round(x / peak * levels) / levels * peak
+
+
+def _chorus(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    voices = int(round(p["voices"]))
+    n = np.arange(len(x))
+    wet = np.zeros(len(x))
+    for k in range(voices):
+        phase = 2 * np.pi * k / voices
+        lag = rate / 1000 * (p["delay_ms"] + p["depth_ms"] * np.sin(2 * np.pi * p["rate_hz"] * n / rate + phase))
+        wet += np.interp(n - lag, n, x, left=0.0, right=0.0)
+    return (1 - p["mix"]) * x + p["mix"] * wet / voices
+
+
+def _drive(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    peak = float(np.max(np.abs(x))) or 1.0
+    return np.tanh(x / peak * p["amount"]) / math.tanh(p["amount"])
+
+
+def _compress(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    peak = float(np.max(np.abs(x))) or 1.0
+    x = x / peak
+    pole = math.exp(-1.0 / (rate * p["ms"] / 1000))
+    envelope = np.sqrt(np.maximum(lfilter([1 - pole], [1, -pole], x**2), 1e-12))
+    threshold = 10 ** (p["threshold_db"] / 20)
+    over = np.maximum(envelope / threshold, 1.0)
+    return x * over ** (1 / p["ratio"] - 1)
 
 
 def _noise(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
@@ -170,11 +228,36 @@ def _noise(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
     return x + np.random.default_rng(11).normal(0.0, 1.0, len(x)) * _rms(x) * 10 ** (p["level_db"] / 20)
 
 
+def _echo(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    lag = round(rate * p["delay_ms"] / 1000)
+    repeats = 1 if p["feedback"] <= 0 else max(1, min(40, int(math.log(1e-3) / math.log(p["feedback"])) + 1))
+    impulse = np.zeros(lag * repeats + 1)
+    for k in range(1, repeats + 1):
+        impulse[lag * k] = p["feedback"] ** (k - 1)
+    return x + p["mix"] * _fit(fftconvolve(x, impulse), len(x))
+
+
+def _reverb(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    length = int(rate * min(p["seconds"] * 1.2, 6.0))
+    t = np.arange(length) / rate
+    noise = np.random.default_rng(7).normal(0.0, 1.0, length)
+    split = butter(2, min(2000.0, rate * 0.4), "lowpass", fs=rate, output="sos")
+    lows = sosfilt(split, noise)
+    highs = noise - lows
+    high_seconds = p["seconds"] * (1 - 0.85 * p["damping"])
+    impulse = lows * np.exp(-6.9 * t / p["seconds"]) + highs * np.exp(-6.9 * t / max(high_seconds, 0.02))
+    impulse = np.concatenate([np.zeros(int(rate * p["predelay_ms"] / 1000)), impulse])
+    wet = _fit(fftconvolve(x, impulse), len(x))
+    level = _rms(wet)
+    if level <= 0:
+        return x
+    return (1 - p["mix"]) * x + p["mix"] * wet * (_rms(x) / level)
+
+
 RUNNERS: dict[str, Callable[[np.ndarray, int, dict], np.ndarray]] = {
-    "voice": _voice, "whisper": _whisper, "ring": _ring, "noise": _noise,
-    "double": pbsteps.double, "comb": pbsteps.comb, "crush": pbsteps.crush, "band": pbsteps.band,
-    "shelf": pbsteps.shelf, "peak": pbsteps.peak, "chorus": pbsteps.chorus, "drive": pbsteps.drive,
-    "compress": pbsteps.compress, "echo": pbsteps.echo, "reverb": pbsteps.reverb,
+    "voice": _voice, "whisper": _whisper, "double": _double, "ring": _ring, "comb": _comb, "crush": _crush,
+    "band": filters.band, "shelf": filters.shelf, "peak": filters.peak, "chorus": _chorus, "drive": _drive, "compress": _compress, "noise": _noise, "echo": _echo,
+    "reverb": _reverb,
 }
 
 

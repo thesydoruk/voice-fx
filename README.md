@@ -18,10 +18,8 @@ written for:
   take of that speaker with `/v1/effect`.
 
 No GPU: Praat ([parselmouth](https://github.com/YannickJadoul/Parselmouth)) does the pitch,
-formant and whisper work and the measuring, Spotify's
-[pedalboard](https://github.com/spotify/pedalboard) (JUCE's filters and effects, Rubber Band's
-pitch shifter) the filters, dynamics, saturation, bit crushing, chorus, delays and the room,
-numpy the ring modulator and the hiss. Only the fit uses a model, the
+formant and whisper work and the measuring; the rest is filters, delays and sums written on
+numpy and scipy. Only the fit uses a model, the
 [AFx-Rep](https://huggingface.co/csteinmetz1/afx-rep) encoder of
 [ST-ITO](https://github.com/csteinmetz1/st-ito), on the processor. The service keeps nothing
 on disk.
@@ -46,9 +44,8 @@ takes its default. `GET /info` lists every step with its parameters, defaults an
 what each does is written in `src/voice_fx_server/steps.py`. Steps: `voice` (formant,
 pitch, pitch range, octave layer), `whisper`, `double`, `ring`, `comb`, `crush`, `band`,
 `shelf`, `peak`, `chorus`, `drive`, `compress`, `noise`, `echo`, `reverb`. Every step keeps the length; after
-the last one the input's loudness is restored. Noise is drawn from fixed seeds; only Praat's
-"Change gender" (`voice`) is not repeatable sample for sample. `band`'s `order` counts
-first-order stages (6 dB/octave each) per side, as pedalboard's filters are first-order.
+the last one the input's loudness is restored. Noise is drawn from fixed seeds, but Praat's
+"Change gender" (`voice`, `double`) is not repeatable sample for sample.
 
 ```sh
 curl -sf -F audio=@take.wav   -F 'chain=[{"type":"band","low_hz":300,"high_hz":3400},{"type":"drive","amount":1.8}]'   http://127.0.0.1:8098/v1/effect -o take.radio.wav
@@ -201,7 +198,7 @@ repository on the host, rebuilds the image and replaces the container.
 
 ## License
 
-GPL-3.0-or-later, as Praat and pedalboard are. The service is a separate process:
+GPL-3.0-or-later, as Praat is. The service is a separate process:
 Transynth talks to it over HTTP. The AFx-Rep network in `style.py` follows ST-ITO's `panns.py` (Apache-2.0,
 adapted from audioset_tagging_cnn, MIT); its weights are the published AFx-Rep checkpoint
 (Apache-2.0).

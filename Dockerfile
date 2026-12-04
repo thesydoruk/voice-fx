@@ -22,7 +22,7 @@ ENV PYTHONUNBUFFERED=1 \
     VOICE_FX_STYLE_MODEL=/opt/voice-fx/afx-rep-encoder.pt
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl libsndfile1 libatomic1 \
+ && apt-get install -y --no-install-recommends curl libsndfile1 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
