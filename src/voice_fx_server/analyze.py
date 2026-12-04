@@ -175,7 +175,7 @@ def analyze(samples: np.ndarray, rate: int, extended: bool = False) -> dict[str,
 
 
 def analyze_bytes(data: bytes, extended: bool = False) -> dict:
-    """The reply of `POST /v1/analyze` for an uploaded file; a plain function, so it runs in a worker process."""
+    """The reply of `POST /v1/measure-take` for an uploaded file; a plain function, so it runs in a worker process."""
     # A take of a few samples is a take with nothing to measure, not a bad request: the
     # caller remembers the empty answer and does not send the take again.
     wave, rate = decode(data, min_sec=0)

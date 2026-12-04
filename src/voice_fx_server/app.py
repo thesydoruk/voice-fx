@@ -1,5 +1,5 @@
-"""HTTP API: ``GET /health``, ``GET /info``, ``POST /v1/effect``, ``POST /v1/analyze``, and
-fitting an effect to original takes: ``POST /v1/fit``, ``GET`` / ``DELETE /v1/fit/{id}``."""
+"""HTTP API: ``GET /health``, ``GET /info``, ``POST /v1/apply-effect``, ``POST /v1/measure-take``, and
+fitting an effect to original takes: ``POST /v1/match-effect``, ``GET`` / ``DELETE /v1/match-effect/{id}``."""
 
 from __future__ import annotations
 
@@ -85,11 +85,11 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
             "defaults": asdict(EffectParams()),
             "steps": {name: {key: asdict(spec) for key, spec in params.items()} for name, params in STEPS.items()},
             "formats": sorted(FORMATS),
-            "fit": {"available": fit_ready(), "model": style.MODEL_ID, "fitter": FITTER_ID,
+            "match_effect": {"available": fit_ready(), "model": style.MODEL_ID, "fitter": FITTER_ID,
                     "blocks": sorted(fitspace.strengths(fitspace.off_vector())), "defaults": asdict(FitOptions())},
         }
 
-    @app.post("/v1/effect")
+    @app.post("/v1/apply-effect")
     async def effect(
         audio: UploadFile = File(..., description="The voice to process (any libsndfile format)."),
         formant: float = Form(EffectParams.formant),
@@ -123,7 +123,7 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
             headers={"X-Sample-Rate": str(rate), "X-Duration-Sec": f"{samples / rate:.3f}"},
         )
 
-    @app.post("/v1/analyze")
+    @app.post("/v1/measure-take")
     async def analyze(
         audio: UploadFile = File(..., description="One voice take (any libsndfile format)."),
         extended: bool = Form(False, description="Also the first formant, jitter, shimmer, HNR and CPPS (slow)."),
@@ -138,7 +138,7 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
             log.exception("analysis failed")
             raise HTTPException(500, f"analysis failed: {exc}") from exc
 
-    @app.post("/v1/fit", status_code=202)
+    @app.post("/v1/match-effect", status_code=202)
     async def fit_start(
         original: list[UploadFile] = File(..., description="Original takes, with the effect to copy (1-8)."),
         synthesized: list[UploadFile] = File(..., description="Takes of the new voice, without effect (1-8)."),
@@ -168,14 +168,14 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
             raise HTTPException(400, str(exc)) from exc
         return fits.submit(payload)
 
-    @app.get("/v1/fit/{job_id}")
+    @app.get("/v1/match-effect/{job_id}")
     def fit_status(job_id: str) -> dict:
         job = fits.get(job_id)
         if job is None:
             raise HTTPException(404, "no such fit (finished fits are kept until the service restarts)")
         return job
 
-    @app.delete("/v1/fit/{job_id}")
+    @app.delete("/v1/match-effect/{job_id}")
     def fit_cancel(job_id: str) -> dict:
         job = fits.cancel(job_id)
         if job is None:

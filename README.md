@@ -12,10 +12,10 @@ written for:
   take is packed. The presets live in Transynth (`src/voice/designed/voiceEffect.ts`);
 - measures a take: pitch, voicing, brightness and spectral balance. Transynth measures every
   original take of a mod once and reads from the numbers which lines were shouted;
-- fits an effect: given a speaker's original takes (with the game's robot, radio or ghost
+- matches an effect: given a speaker's original takes (with the game's robot, radio or ghost
   treatment) and takes of the new voice (clean), it finds the chain of steps that makes the
   new voice sound processed like the originals. The chain is then put over every Fish Speech
-  take of that speaker with `/v1/effect`.
+  take of that speaker with `/v1/apply-effect`.
 
 No GPU: Praat ([parselmouth](https://github.com/YannickJadoul/Parselmouth)) does the pitch,
 formant and whisper work and the measuring; the rest is filters, delays and sums written on
@@ -26,7 +26,7 @@ on disk.
 
 ## API
 
-`POST /v1/effect` — multipart form:
+`POST /v1/apply-effect` — multipart form:
 
 | Field     |                 |                                                           |
 | --------- | --------------- | --------------------------------------------------------- |
@@ -48,13 +48,13 @@ the last one the input's loudness is restored. Noise is drawn from fixed seeds, 
 "Change gender" (`voice`, `double`) is not repeatable sample for sample.
 
 ```sh
-curl -sf -F audio=@take.wav   -F 'chain=[{"type":"band","low_hz":300,"high_hz":3400},{"type":"drive","amount":1.8}]'   http://127.0.0.1:8098/v1/effect -o take.radio.wav
+curl -sf -F audio=@take.wav   -F 'chain=[{"type":"band","low_hz":300,"high_hz":3400},{"type":"drive","amount":1.8}]'   http://127.0.0.1:8098/v1/apply-effect -o take.radio.wav
 ```
 
 The answer is the audio (mono, 16 bit) at the rate and length it came in, with
 `X-Sample-Rate` and `X-Duration-Sec` headers. The loudness of the input is kept.
 
-`POST /v1/analyze` — multipart form:
+`POST /v1/measure-take` — multipart form:
 
 | Field      |         |                                                                    |
 | ---------- | ------- | ------------------------------------------------------------------ |
@@ -87,9 +87,9 @@ own, so a few processes already load every core: over HTTP a 6-core desktop meas
 100 takes a second with two processes, 130 with four and no more with twelve. Each process
 holds about 145 MB. `extended` costs several times the default set.
 
-### Fitting an effect
+### Matching an effect to original takes
 
-`POST /v1/fit` — multipart form; answers `202` with a job at once, the fit runs in the
+`POST /v1/match-effect` — multipart form; answers `202` with a job at once, the fit runs in the
 background (one at a time; the rest wait in a queue):
 
 | Field         |        |                                                                       |
@@ -113,11 +113,11 @@ over a radio, and give `pitch_range` for a robot: the metric does not hear inton
 
 ```sh
 curl -sf -F original=@orig1.wav -F original=@orig2.wav -F synthesized=@ours1.wav \
-  http://127.0.0.1:8098/v1/fit          # {"id": "…", "status": "queued", "position": 1, …}
-curl -sf http://127.0.0.1:8098/v1/fit/<id>
+  http://127.0.0.1:8098/v1/match-effect          # {"id": "…", "status": "queued", "position": 1, …}
+curl -sf http://127.0.0.1:8098/v1/match-effect/<id>
 ```
 
-`GET /v1/fit/{id}` gives `status` (`queued`, `running`, `done`, `failed`, `cancelled`),
+`GET /v1/match-effect/{id}` gives `status` (`queued`, `running`, `done`, `failed`, `cancelled`),
 `progress` (`stage`, `iteration`, `iterations`, best `cost` and `distance` so far) and, when
 done, `result`:
 
@@ -135,11 +135,11 @@ done, `result`:
 }
 ```
 
-`chain` goes as it is into `/v1/effect`; `[]` means the originals need no effect. `distance`
+`chain` goes as it is into `/v1/apply-effect`; `[]` means the originals need no effect. `distance`
 is the AFx-Rep style distance (1 − cos; 0 = processed the same way) of the new voice to the
 originals before and after the effect, and of each original to their mean for scale.
 `model` and `fitter` say what produced the chain, so a caller stores them with it.
-`DELETE /v1/fit/{id}` cancels a waiting or running fit. Jobs live in memory: a restart
+`DELETE /v1/match-effect/{id}` cancels a waiting or running fit. Jobs live in memory: a restart
 forgets them, and of the finished ones the latest 50 are kept.
 
 How it works (`src/voice_fx_server/fit.py`, `fitspace.py`, `style.py`): the target is the
@@ -162,7 +162,7 @@ workers of 4 threads (a 32-core machine), the container at 4.7 GB at its peak. W
 the model file (`VOICE_FX_STYLE_MODEL`, built into the image) the route answers 503.
 
 `GET /health` answers 200 as soon as the process is up. `GET /info` lists the creature
-defaults, the steps, the `analyzer`, and whether fitting is available.
+defaults, the steps, the `analyzer`, and under `match_effect` whether effect matching is available.
 
 The defaults are the setting picked by ear on Fallout 4 super mutant lines (2026-12-03);
 see `src/voice_fx_server/effect.py`.
@@ -172,7 +172,7 @@ see `src/voice_fx_server/effect.py`.
 ```sh
 docker compose up -d --build
 curl -sf http://127.0.0.1:8098/health
-curl -sf -F audio=@take.wav http://127.0.0.1:8098/v1/effect -o take.fx.wav
+curl -sf -F audio=@take.wav http://127.0.0.1:8098/v1/apply-effect -o take.fx.wav
 ```
 
 The effect needs about a second of one core for a 4 s take. `VOICE_FX_MAX_PARALLEL` caps the

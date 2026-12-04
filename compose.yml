@@ -1,5 +1,5 @@
 # CPU only: runs beside anything. VOICE_FX_MAX_PARALLEL caps the clips processed at once,
-# effects and analyses together (default: one per core). A fit (POST /v1/fit) runs in
+# effects and analyses together (default: one per core). A fit (POST /v1/match-effect) runs in
 # VOICE_FX_FIT_WORKERS processes (default a quarter of the cores) of VOICE_FX_FIT_THREADS
 # threads (default 4), each holding the AFx-Rep encoder (~0.75 GB).
 name: voice-fx

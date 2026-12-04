@@ -122,11 +122,11 @@ def test_bad_chains_are_refused(chain):
 def test_the_route_runs_a_chain_and_refuses_a_bad_one(client):
     source = voice()
     chain = [{"type": "band", "low_hz": 300, "high_hz": 3400}, {"type": "drive", "amount": 2}]
-    response = client.post("/v1/effect", files={"audio": ("take.wav", wav_bytes(source), "audio/wav")},
+    response = client.post("/v1/apply-effect", files={"audio": ("take.wav", wav_bytes(source), "audio/wav")},
                            data={"chain": json.dumps(chain)})
     assert response.status_code == 200
     for bad in ("not json", json.dumps([{"type": "flanger"}])):
-        response = client.post("/v1/effect", files={"audio": ("take.wav", wav_bytes(source), "audio/wav")}, data={"chain": bad})
+        response = client.post("/v1/apply-effect", files={"audio": ("take.wav", wav_bytes(source), "audio/wav")}, data={"chain": bad})
         assert response.status_code == 400
 
 

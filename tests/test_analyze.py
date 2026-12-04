@@ -82,7 +82,7 @@ def test_the_slow_measures_come_only_when_asked():
 
 
 def test_analyze_answers_with_the_analyzer_and_the_measures(client):
-    response = client.post("/v1/analyze", files={"audio": ("take.wav", wav_bytes(voice(200.0)), "audio/wav")})
+    response = client.post("/v1/measure-take", files={"audio": ("take.wav", wav_bytes(voice(200.0)), "audio/wav")})
     assert response.status_code == 200
     body = response.json()
     assert body["analyzer"] == ANALYZER == client.get("/info").json()["analyzer"]
@@ -90,7 +90,7 @@ def test_analyze_answers_with_the_analyzer_and_the_measures(client):
     assert body["features"]["f0_median_hz"] == pytest.approx(200, rel=0.02)
     assert all(value is None or isinstance(value, int | float) for value in body["features"].values())
     more = client.post(
-        "/v1/analyze",
+        "/v1/measure-take",
         files={"audio": ("take.wav", wav_bytes(voice(200.0)), "audio/wav")},
         data={"extended": "true"},
     )
@@ -99,10 +99,10 @@ def test_analyze_answers_with_the_analyzer_and_the_measures(client):
 
 def test_analyze_of_a_take_without_a_voice_is_an_answer_not_an_error(client):
     for wave in (np.zeros(RATE), voice(seconds=0.01), np.zeros(0)):
-        response = client.post("/v1/analyze", files={"audio": ("take.wav", wav_bytes(wave), "audio/wav")})
+        response = client.post("/v1/measure-take", files={"audio": ("take.wav", wav_bytes(wave), "audio/wav")})
         assert response.status_code == 200 and response.json()["features"] is None
 
 
 def test_analyze_refuses_what_is_not_audio(client):
-    assert client.post("/v1/analyze", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
-    assert client.post("/v1/analyze").status_code == 422
+    assert client.post("/v1/measure-take", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
+    assert client.post("/v1/measure-take").status_code == 422

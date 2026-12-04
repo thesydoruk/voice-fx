@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-# --- the AFx-Rep encoder for POST /v1/fit, cut out of the published checkpoint -------------
+# --- the AFx-Rep encoder for POST /v1/match-effect, cut out of the published checkpoint -----
 # csteinmetz1/afx-rep (Apache-2.0), pinned to a revision and checked by sha256. The 1.1 GB
 # Lightning checkpoint stays in this stage; the image gets the ~300 MB encoder.
 FROM python:3.12-slim AS weights

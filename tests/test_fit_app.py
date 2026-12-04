@@ -16,7 +16,7 @@ def files(n_orig: int = 2, n_synth: int = 1, seconds: float = 1.0):
 
 def wait(client: TestClient, job_id: str, until=("done", "failed", "cancelled")) -> dict:
     for _ in range(200):
-        job = client.get(f"/v1/fit/{job_id}").json()
+        job = client.get(f"/v1/match-effect/{job_id}").json()
         if job["status"] in until:
             return job
         time.sleep(0.02)
@@ -32,7 +32,7 @@ def test_fit_runs_as_a_job():
         return {"chain": [{"type": "band", "low_hz": 300.0, "high_hz": 3400.0, "order": 2.0}]}
 
     client = TestClient(create_app(fit_runner=runner, fit_ready=lambda: True))
-    r = client.post("/v1/fit", files=files(), data={"iterations": "12", "max_blocks": "4", "blocks": "band, peak",
+    r = client.post("/v1/match-effect", files=files(), data={"iterations": "12", "max_blocks": "4", "blocks": "band, peak",
                                                      "pitch_range": "0", "sigma": "0.1"})
     assert r.status_code == 202
     job = wait(client, r.json()["id"])
@@ -51,7 +51,7 @@ def test_failed_and_cancelled_fits_say_so():
         raise RuntimeError("no luck")
 
     client = TestClient(create_app(fit_runner=boom, fit_ready=lambda: True))
-    job = wait(client, client.post("/v1/fit", files=files()).json()["id"])
+    job = wait(client, client.post("/v1/match-effect", files=files()).json()["id"])
     assert job["status"] == "failed" and "no luck" in job["error"]
 
     def slow(payload, progress, cancelled):
@@ -60,27 +60,27 @@ def test_failed_and_cancelled_fits_say_so():
         raise InterruptedError
 
     client = TestClient(create_app(fit_runner=slow, fit_ready=lambda: True))
-    job_id = client.post("/v1/fit", files=files()).json()["id"]
+    job_id = client.post("/v1/match-effect", files=files()).json()["id"]
     wait(client, job_id, until=("running",))
-    assert client.delete(f"/v1/fit/{job_id}").status_code == 200
+    assert client.delete(f"/v1/match-effect/{job_id}").status_code == 200
     assert wait(client, job_id)["status"] == "cancelled"
 
 
 def test_fit_refuses_bad_requests():
     client = TestClient(create_app(fit_runner=lambda *a, **k: {}, fit_ready=lambda: True))
-    assert client.post("/v1/fit", files=files(seconds=0.2)).status_code == 400  # shorter than 0.5 s
-    assert client.post("/v1/fit", files=files(n_orig=9)).status_code == 400
-    assert client.post("/v1/fit", files=files(), data={"penalty": "2"}).status_code == 400
-    assert client.post("/v1/fit", files=files(), data={"blocks": "band,wobble"}).status_code == 400
-    assert client.post("/v1/fit", files=files(), data={"pitch_range": "-1"}).status_code == 400
-    assert client.post("/v1/fit", files=files(n_synth=0)).status_code == 422
-    assert client.get("/v1/fit/nope").status_code == 404
-    assert client.delete("/v1/fit/nope").status_code == 404
+    assert client.post("/v1/match-effect", files=files(seconds=0.2)).status_code == 400  # shorter than 0.5 s
+    assert client.post("/v1/match-effect", files=files(n_orig=9)).status_code == 400
+    assert client.post("/v1/match-effect", files=files(), data={"penalty": "2"}).status_code == 400
+    assert client.post("/v1/match-effect", files=files(), data={"blocks": "band,wobble"}).status_code == 400
+    assert client.post("/v1/match-effect", files=files(), data={"pitch_range": "-1"}).status_code == 400
+    assert client.post("/v1/match-effect", files=files(n_synth=0)).status_code == 422
+    assert client.get("/v1/match-effect/nope").status_code == 404
+    assert client.delete("/v1/match-effect/nope").status_code == 404
 
 
 def test_fit_needs_the_model():
     client = TestClient(create_app(fit_runner=lambda *a, **k: {}, fit_ready=lambda: False))
-    assert client.post("/v1/fit", files=files()).status_code == 503
+    assert client.post("/v1/match-effect", files=files()).status_code == 503
     info = client.get("/info").json()
-    assert info["fit"]["available"] is False and "band" in info["fit"]["blocks"]
+    assert info["match_effect"]["available"] is False and "band" in info["match_effect"]["blocks"]
     assert {"peak", "chorus"} <= set(info["steps"])

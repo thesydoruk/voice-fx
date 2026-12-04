@@ -63,7 +63,7 @@ def test_health_and_info(client):
 
 def test_effect_returns_audio_of_the_same_rate_and_length(client):
     source = voice()
-    response = client.post("/v1/effect", files={"audio": ("take.wav", wav_bytes(source), "audio/wav")})
+    response = client.post("/v1/apply-effect", files={"audio": ("take.wav", wav_bytes(source), "audio/wav")})
     assert response.status_code == 200 and response.headers["content-type"] == "audio/wav"
     wave, rate = sf.read(io.BytesIO(response.content))
     assert rate == RATE == int(response.headers["x-sample-rate"]) and len(wave) == len(source)
@@ -72,7 +72,7 @@ def test_effect_returns_audio_of_the_same_rate_and_length(client):
 
 def test_effect_refuses_bad_input(client):
     good = {"audio": ("take.wav", wav_bytes(voice()), "audio/wav")}
-    assert client.post("/v1/effect", files=good, data={"formant": "3"}).status_code == 400
-    assert client.post("/v1/effect", files=good, data={"format": "mp3"}).status_code == 400
-    assert client.post("/v1/effect", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
-    assert client.post("/v1/effect").status_code == 422
+    assert client.post("/v1/apply-effect", files=good, data={"formant": "3"}).status_code == 400
+    assert client.post("/v1/apply-effect", files=good, data={"format": "mp3"}).status_code == 400
+    assert client.post("/v1/apply-effect", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
+    assert client.post("/v1/apply-effect").status_code == 422
