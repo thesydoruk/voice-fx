@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-fx-server"
+version = "0.4.0"
+description = "Voice effects for TTS takes as chains of Praat and pedalboard steps, acoustic measures of a take, and effects fitted to original takes by their AFx-Rep style"
+readme = "README.md"
+# Praat (pitch and formant work) and pedalboard (filters and effects) are GPL; so is this service.
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "python-multipart>=0.0.9",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "soundfile>=0.12",
+  "praat-parselmouth>=0.4.5",
+  "pedalboard>=0.9.16",
+]
+
+[project.optional-dependencies]
+# POST /v1/fit: the AFx-Rep encoder (torch; the image takes the CPU build) and CMA-ES.
+fit = ["torch>=2.4", "torchaudio>=2.4", "cma>=3.3"]
+test = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+voice-fx-server = "voice_fx_server.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
