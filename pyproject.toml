@@ -39,3 +39,9 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+
+# Named rather than left to ruff's defaults, which widen between releases.
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+# B008: FastAPI declares form fields as `File()`/`Form()` defaults; B905 is taste.
+ignore = ["B008", "B905"]

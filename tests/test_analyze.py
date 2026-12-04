@@ -88,7 +88,7 @@ def test_analyze_answers_with_the_analyzer_and_the_measures(client):
     assert body["analyzer"] == ANALYZER == client.get("/info").json()["analyzer"]
     assert body["sample_rate"] == RATE and body["duration_sec"] == pytest.approx(1.5, abs=0.01)
     assert body["features"]["f0_median_hz"] == pytest.approx(200, rel=0.02)
-    assert all(value is None or isinstance(value, (int, float)) for value in body["features"].values())
+    assert all(value is None or isinstance(value, int | float) for value in body["features"].values())
     more = client.post(
         "/v1/analyze",
         files={"audio": ("take.wav", wav_bytes(voice(200.0)), "audio/wav")},

@@ -19,10 +19,10 @@ from __future__ import annotations
 import math
 import os
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from multiprocessing import get_context
-from typing import Callable
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -58,7 +58,7 @@ class FitOptions:
 
     def check(self) -> FitOptions:
         def within(name: str, value, low, high) -> None:
-            if not (isinstance(value, (int, float)) and math.isfinite(value) and low <= value <= high):
+            if not (isinstance(value, int | float) and math.isfinite(value) and low <= value <= high):
                 raise ValueError(f"{name} must be within {low}-{high}")
 
         within("iterations", self.iterations, 1, 200)

@@ -16,8 +16,8 @@ for (``ring``, ``noise``); Spotify's pedalboard everything else (``pbsteps.py``)
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 import parselmouth
@@ -101,7 +101,7 @@ def check_chain(chain: object) -> list[dict]:
         filled: dict = {"type": name}
         for key, spec in params.items():
             value = step.get(key, spec.default)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
                 raise ValueError(f"step {index} ({name}): {key} must be a number")
             if not spec.low <= value <= spec.high:
                 raise ValueError(f"step {index} ({name}): {key} must be within {spec.low}-{spec.high}")

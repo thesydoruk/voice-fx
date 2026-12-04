@@ -9,10 +9,10 @@ import json
 import logging
 import multiprocessing
 import os
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from typing import Callable
 
 import numpy as np
 import soundfile as sf
