@@ -159,8 +159,11 @@ def embed(wave: np.ndarray, rate: int) -> np.ndarray:
     return embed_rows(np.asarray(wave, dtype=np.float32)[None, :], rate)[0]
 
 
-def embed_rows(rows: np.ndarray, rate: int, budget_sec: float | None = None) -> np.ndarray:
+def embed_rows(rows: np.ndarray, rate: int, budget_sec: float | None = None, before=None) -> np.ndarray:
     """Unit-length style vectors of equal-length takes, one per row.
+
+    ``before(tensor, part)`` may finish the rows on the encoder's device first (the end of
+    their effect chains, ``cardsteps.finish``); ``part`` is the slice of rows it was given.
 
     On the card the rows go through in batches of at most ``budget_sec`` seconds of audio
     (default :func:`batch_seconds`). When the card runs out of memory the batch is halved; when
@@ -174,7 +177,10 @@ def embed_rows(rows: np.ndarray, rate: int, budget_sec: float | None = None) -> 
     rows = np.asarray(rows, dtype=np.float32)
     if _device == "cpu":
         with torch.no_grad():
-            return np.concatenate([_forward(torch.from_numpy(row[None, :]), rate) for row in rows])
+            x = torch.from_numpy(rows)
+            if before is not None:
+                x = before(x, slice(0, len(rows)))
+            return np.concatenate([_forward(row[None, :], rate) for row in x])
     seconds = rows.shape[1] / rate
     step = max(1, min(len(rows), int((budget_sec or batch_seconds()) // max(seconds, 1e-6))))
     out: list[np.ndarray] = []
@@ -182,7 +188,10 @@ def embed_rows(rows: np.ndarray, rate: int, budget_sec: float | None = None) -> 
     while done < len(rows):
         try:
             with torch.no_grad():
-                out.append(_forward(torch.from_numpy(rows[done:done + step]).cuda(), rate))
+                x = torch.from_numpy(rows[done:done + step]).cuda()
+                if before is not None:
+                    x = before(x, slice(done, done + step))
+                out.append(_forward(x, rate))
             done += step
         except torch.cuda.OutOfMemoryError:
             torch.cuda.empty_cache()
@@ -193,7 +202,8 @@ def embed_rows(rows: np.ndarray, rate: int, budget_sec: float | None = None) -> 
             _encoder = _encoder.cpu()
             _device = "cpu"
             torch.cuda.empty_cache()
-            return np.concatenate([*out, embed_rows(rows[done:], rate)])
+            rest = None if before is None else (lambda x, part, at=done: before(x, slice(at + part.start, at + part.stop)))
+            return np.concatenate([*out, embed_rows(rows[done:], rate, before=rest)])
     return np.concatenate(out)
 
 

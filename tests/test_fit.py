@@ -143,9 +143,23 @@ def test_fit_with_batches_embedded_apart_from_the_workers():
     # two originals one by one, "before" and "start" as rows of two, then a row per candidate
     assert seen[:2] == [(1, len(originals[0][0])), (1, len(originals[1][0]))]
     assert seen[2][0] == 2 and {shape[0] for shape in seen[4:]} == {8}
-    # the same search as the path where every worker embeds what it renders
+    # the same search as the path where every worker embeds what it renders: the samples
+    # differ only by float32 rounding on their way to the embedder
     same = fit(originals, clean, options, embedder=bands)
-    assert result["history"] == same["history"] and result["chain"] == same["chain"]
+    assert result["history"] == pytest.approx(same["history"], abs=2e-4)
+    assert result["distance"]["after"] == pytest.approx(same["distance"]["after"], abs=2e-4)
+
+
+def test_the_card_path_finishes_chains_with_a_tail():
+    """Reverb and chorus allowed: the workers stop before them, the stand-in card does them."""
+    room = check_chain([{"type": "reverb", "seconds": 1.0, "mix": 0.4}])
+    originals = [(run_chain(voice(125.0, 1.1), RATE, room), RATE)]
+    clean = [(voice(110.0, 1.2), RATE)]
+    options = FitOptions(iterations=6, population=8, blocks=("reverb", "chorus", "band"))
+    result = fit(originals, clean, options, workers=0, batch_embedder=band_rows)
+    same = fit(originals, clean, options, embedder=bands)
+    assert result["history"] == pytest.approx(same["history"], abs=2e-4)
+    assert set(result["blocks"]) <= {"reverb", "chorus", "band"}
 
 
 def test_fit_renders_in_worker_processes_for_the_card():

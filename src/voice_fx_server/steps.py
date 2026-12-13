@@ -225,7 +225,7 @@ def _compress(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
 def _noise(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
     if p["level_db"] <= -90:
         return x
-    return x + np.random.default_rng(11).normal(0.0, 1.0, len(x)) * _rms(x) * 10 ** (p["level_db"] / 20)
+    return x + hiss(len(x)) * _rms(x) * 10 ** (p["level_db"] / 20)
 
 
 def _echo(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
@@ -237,13 +237,32 @@ def _echo(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
     return x + p["mix"] * _fit(fftconvolve(x, impulse), len(x))
 
 
-def _reverb(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
-    length = int(rate * min(p["seconds"] * 1.2, 6.0))
-    t = np.arange(length) / rate
+#: The longest impulse response of the room, in seconds.
+REVERB_MAX_SEC = 6.0
+
+
+def reverb_length(rate: int, seconds: float) -> int:
+    return int(rate * min(seconds * 1.2, REVERB_MAX_SEC))
+
+
+def reverb_bed(rate: int, length: int) -> tuple[np.ndarray, np.ndarray]:
+    """The room's noise before it decays, as its lows and its highs. A shorter bed is the
+    beginning of a longer one: the noise comes from one seed and the split filter is causal."""
     noise = np.random.default_rng(7).normal(0.0, 1.0, length)
     split = butter(2, min(2000.0, rate * 0.4), "lowpass", fs=rate, output="sos")
     lows = sosfilt(split, noise)
-    highs = noise - lows
+    return lows, noise - lows
+
+
+def hiss(length: int) -> np.ndarray:
+    """The white noise of the ``noise`` step at unit level."""
+    return np.random.default_rng(11).normal(0.0, 1.0, length)
+
+
+def _reverb(x: np.ndarray, rate: int, p: dict) -> np.ndarray:
+    length = reverb_length(rate, p["seconds"])
+    t = np.arange(length) / rate
+    lows, highs = reverb_bed(rate, length)
     high_seconds = p["seconds"] * (1 - 0.85 * p["damping"])
     impulse = lows * np.exp(-6.9 * t / p["seconds"]) + highs * np.exp(-6.9 * t / max(high_seconds, 0.02))
     impulse = np.concatenate([np.zeros(int(rate * p["predelay_ms"] / 1000)), impulse])
@@ -261,16 +280,40 @@ RUNNERS: dict[str, Callable[[np.ndarray, int, dict], np.ndarray]] = {
 }
 
 
+#: The steps a video card can do in place of the processor (``cardsteps``), in the order a
+#: chain must have them at its end to be split.
+TAIL = ("chorus", "echo", "reverb", "noise")
+#: Peaks are kept under this after the loudness is restored.
+CEILING = 0.98
+
+
+def split_tail(chain: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The chain as its head and the longest ending made of ``TAIL`` steps in ``TAIL`` order,
+    each once at most. The fitter's chains always end this way."""
+    cut, allowed = len(chain), len(TAIL)
+    while cut > 0 and chain[cut - 1]["type"] in TAIL[:allowed]:
+        allowed = TAIL.index(chain[cut - 1]["type"])
+        cut -= 1
+    return chain[:cut], chain[cut:]
+
+
+def run_steps(samples: np.ndarray, rate: int, chain: list[dict]) -> np.ndarray:
+    """The steps alone, without the closing loudness match of :func:`run_chain`."""
+    samples = np.asarray(samples, dtype=np.float64)
+    out = samples
+    for step in chain:
+        out = _fit(np.asarray(RUNNERS[step["type"]](out, rate, step), dtype=np.float64), len(samples))
+    return out
+
+
 def run_chain(samples: np.ndarray, rate: int, chain: list[dict]) -> np.ndarray:
     """The chain (as :func:`check_chain` returns it) over mono float samples; same length out."""
     samples = np.asarray(samples, dtype=np.float64)
     rms_in = _rms(samples)
     if rms_in <= 0:
         return samples.copy()
-    out = samples
-    for step in chain:
-        out = _fit(np.asarray(RUNNERS[step["type"]](out, rate, step), dtype=np.float64), len(samples))
+    out = run_steps(samples, rate, chain)
     rms_out = _rms(out) or 1.0
     out = out * (rms_in / rms_out)
     peak = float(np.max(np.abs(out)))
-    return out / peak * 0.98 if peak > 0.98 else out
+    return out / peak * CEILING if peak > CEILING else out

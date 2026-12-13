@@ -165,8 +165,11 @@ the model file (`VOICE_FX_STYLE_MODEL`, built into the image) the route answers 
 
 On the processor the encoder is where the time goes: 81 % of a fit, 0.55 s per vector on four
 threads against 0.12 s for the chain (measured 2026-12-13). With a video card
-(`VOICE_FX_DEVICE=auto` or `cuda`, set by `compose.gpu.yml`) the workers only run the chains,
-one per core, and a process of its own embeds the candidates of each take as one batch: an
+(`VOICE_FX_DEVICE=auto` or `cuda`, set by `compose.gpu.yml`) the workers, one per core, run
+each chain up to its last steps, and a process of its own finishes the candidates of each take
+on the card as one batch (chorus, echo, reverb, noise and the loudness match, which were two
+thirds of the chains' time; `cardsteps.py` gives the processor's samples to float32's own
+step) and embeds them. The recursive filters stay on the processor. An
 RTX 5090 did an iteration's 64 vectors in 0.1 s where four processor threads took 37 s, with
 distances equal to the fifth decimal. One fit of four takes (44 s of audio) took 84 s on four
 cores with the card; the same fit on the processor alone was stopped at 11 of 40 iterations
