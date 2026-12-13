@@ -15,6 +15,7 @@ services:
       VOICE_FX_FIT_WORKERS: ${VOICE_FX_FIT_WORKERS:-}
       VOICE_FX_FIT_THREADS: ${VOICE_FX_FIT_THREADS:-}
       VOICE_FX_DEVICE: ${VOICE_FX_DEVICE:-cpu}
+      VOICE_FX_FIT_PARALLEL: ${VOICE_FX_FIT_PARALLEL:-1}
     ports:
       - '${VOICE_FX_PUBLISH_PORT:-8098}:${VOICE_FX_PORT:-8098}'
     restart: unless-stopped

@@ -91,7 +91,8 @@ holds about 145 MB. `extended` costs several times the default set.
 ### Matching an effect to original takes
 
 `POST /v1/match-effect` — multipart form; answers `202` with a job at once, the fit runs in the
-background (one at a time; the rest wait in a queue):
+background (one at a time, or `VOICE_FX_FIT_PARALLEL` at a time, each on its share of the
+cores; the rest wait in a queue):
 
 | Field         |        |                                                                       |
 | ------------- | ------ | --------------------------------------------------------------------- |

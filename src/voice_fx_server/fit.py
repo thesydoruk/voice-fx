@@ -308,6 +308,7 @@ def fit(
     workers: int | None = None,
     threads: int | None = None,
     device: str | None = None,
+    share: int = 1,
     embedder: Callable | None = None,
     batch_embedder: Callable[[np.ndarray, int], np.ndarray] | None = None,
     progress: Callable[[dict], None] = lambda _: None,
@@ -315,7 +316,8 @@ def fit(
 ) -> dict:
     """The fitted chain and what it achieved.
 
-    ``device`` is where the encoder runs (default :func:`style.wanted_device`). ``embedder``
+    ``device`` is where the encoder runs (default :func:`style.wanted_device`). ``share`` is
+    how many fits run at once: this one takes that part of the cores. ``embedder``
     (tests) replaces AFx-Rep in-process, take by take; ``batch_embedder`` (tests) replaces the
     card's encoder, rows of one take at a time.
     """
@@ -328,7 +330,7 @@ def fit(
     origs, samples = waves[: len(originals)], waves[len(originals):]
     progress({"stage": "pitch"})
     state = {"rate": rate, "pitched": _pitched(samples, rate, options), "options": options}
-    cores = os.cpu_count() or 4
+    cores = max(1, (os.cpu_count() or 4) // max(1, share))
     spawn = get_context("spawn")
     card = None
     if embedder is None and batch_embedder is None and (device or style.wanted_device()) != "cpu":

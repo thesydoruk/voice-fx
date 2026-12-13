@@ -1,5 +1,5 @@
 """Fit jobs: a fit takes minutes and the whole processor, so they run one at a time in the
-background and are polled. Kept in memory only (a restart forgets them); the latest
+background (or ``parallel`` at a time, each on its share of the cores) and are polled. Kept in memory only (a restart forgets them); the latest
 ``KEEP`` finished ones stay readable."""
 
 from __future__ import annotations
@@ -16,15 +16,18 @@ KEEP = 50
 
 
 class FitJobs:
-    def __init__(self, run: Callable[..., dict]):
-        """``run(payload, progress=, cancelled=)`` does one fit and returns its result."""
+    def __init__(self, run: Callable[..., dict], parallel: int = 1):
+        """``run(payload, progress=, cancelled=)`` does one fit and returns its result;
+        ``parallel`` fits run at once."""
         self._run = run
         self._jobs: dict[str, dict] = {}
         self._order: list[str] = []
         self._queue: queue.Queue[str] = queue.Queue()
         self._lock = threading.Lock()
-        self._worker = threading.Thread(target=self._loop, name="fit-jobs", daemon=True)
-        self._worker.start()
+        self._workers = [threading.Thread(target=self._loop, name=f"fit-jobs-{n}", daemon=True)
+                         for n in range(max(1, parallel))]
+        for worker in self._workers:
+            worker.start()
 
     def submit(self, payload) -> dict:
         job_id = uuid.uuid4().hex[:16]

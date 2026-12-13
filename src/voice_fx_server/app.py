@@ -51,9 +51,15 @@ def _env_int(name: str) -> int | None:
     return int(value) if value else None
 
 
+def _fit_parallel() -> int:
+    """Fits running at once (``VOICE_FX_FIT_PARALLEL``, default 1); each takes its share of the cores."""
+    return max(1, _env_int("VOICE_FX_FIT_PARALLEL") or 1)
+
+
 def _run_fit(payload: dict, progress, cancelled) -> dict:
     return fit(payload["original"], payload["synthesized"], payload["options"], workers=_env_int("VOICE_FX_FIT_WORKERS"),
-               threads=_env_int("VOICE_FX_FIT_THREADS") or 4, progress=progress, cancelled=cancelled)
+               threads=_env_int("VOICE_FX_FIT_THREADS") or 4, share=_fit_parallel(), progress=progress,
+               cancelled=cancelled)
 
 
 def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] | None = None,
@@ -64,7 +70,7 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
     # ...so takes are measured in processes: six threads measured 122 takes a second where
     # one did 127, six processes 249. A process starts when the first take needs it.
     analysts = ProcessPoolExecutor(max_workers=parallel, mp_context=multiprocessing.get_context("spawn"))
-    fits = FitJobs(fit_runner or _run_fit)
+    fits = FitJobs(fit_runner or _run_fit, parallel=_fit_parallel())
     device = style.wanted_device()  # a wrong VOICE_FX_DEVICE stops the service at start
 
     @asynccontextmanager
@@ -87,6 +93,7 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
             "steps": {name: {key: asdict(spec) for key, spec in params.items()} for name, params in STEPS.items()},
             "formats": sorted(FORMATS),
             "match_effect": {"available": fit_ready(), "model": style.MODEL_ID, "fitter": FITTER_ID, "device": device,
+                    "parallel": _fit_parallel(),
                     "blocks": sorted(fitspace.strengths(fitspace.off_vector())), "defaults": asdict(FitOptions())},
         }
 

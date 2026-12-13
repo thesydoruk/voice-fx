@@ -7,7 +7,9 @@
 # AFx-Rep encoder and falls back to the processor when there is not, so the service can share
 # a card with models that come and go. The card is used only while a fit runs: about 2 GB for
 # VOICE_FX_FIT_BATCH_SEC seconds of audio in a batch (default 240), freed when the fit ends.
-# With the card the fit's workers only run effect chains, one per core (VOICE_FX_FIT_WORKERS).
+# With the card the fit's workers only run effect chains, one per core (VOICE_FX_FIT_WORKERS),
+# and most cores idle while the card works: VOICE_FX_FIT_PARALLEL fits run at once (2 here),
+# each on its share of the cores and with about 3.5 GB of the card's memory.
 services:
   server:
     image: voice-fx:gpu
@@ -17,6 +19,7 @@ services:
     environment:
       VOICE_FX_DEVICE: ${VOICE_FX_DEVICE:-auto}
       VOICE_FX_FIT_BATCH_SEC: ${VOICE_FX_FIT_BATCH_SEC:-}
+      VOICE_FX_FIT_PARALLEL: ${VOICE_FX_FIT_PARALLEL:-2}
     deploy:
       resources:
         reservations:

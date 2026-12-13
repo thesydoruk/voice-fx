@@ -84,3 +84,19 @@ def test_fit_needs_the_model():
     info = client.get("/info").json()
     assert info["match_effect"]["available"] is False and "band" in info["match_effect"]["blocks"]
     assert {"peak", "chorus"} <= set(info["steps"])
+
+
+def test_fits_run_side_by_side_when_asked(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("VOICE_FX_FIT_PARALLEL", "2")
+    both = threading.Barrier(2, timeout=5)
+
+    def runner(payload, progress, cancelled):
+        both.wait()  # passes only while the other fit is running too
+        return {"chain": []}
+
+    client = TestClient(create_app(fit_runner=runner, fit_ready=lambda: True))
+    ids = [client.post("/v1/match-effect", files=files()).json()["id"] for _ in range(2)]
+    assert [wait(client, job_id)["status"] for job_id in ids] == ["done", "done"]
+    assert client.get("/info").json()["match_effect"]["parallel"] == 2
