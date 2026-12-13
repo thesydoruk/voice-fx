@@ -1,0 +1,52 @@
+# Effect matching as a service of its own, on a video card: load this file after compose.yml,
+# instead of compose.gpu.yml.
+#
+#   docker compose -f compose.yml -f compose.fit.yml up -d --build
+#
+# For a host whose card is shared with larger models and something outside decides who
+# holds it (Transynth's fleet controller starts and stops `fit` as its own service, with its
+# own memory figure). `server` stays on the processor and never touches the card: effects and
+# measurements go to it at any time. `fit` is the same program on its own port, for
+# POST /v1/match-effect only by convention: it is started when the card is free for it and
+# stopped when the card is needed. VOICE_FX_DEVICE=cuda there: a fit that cannot have the
+# card fails at once instead of running five minutes on the processor beside `server`.
+# Each of the VOICE_FX_FIT_PARALLEL fits that run at once (2 here) takes about 3.5 GB of the
+# card's memory while it runs.
+# Both services run one image, built with torch from the CUDA 12.8 index (an RTX 50 needs
+# 12.8 or later), so building either builds both.
+services:
+  server:
+    image: voice-fx:gpu
+    build:
+      args:
+        TORCH_INDEX: ${VOICE_FX_TORCH_INDEX:-https://download.pytorch.org/whl/cu128}
+  fit:
+    image: voice-fx:gpu
+    build:
+      context: .
+      args:
+        TORCH_INDEX: ${VOICE_FX_TORCH_INDEX:-https://download.pytorch.org/whl/cu128}
+    environment:
+      VOICE_FX_PORT: ${VOICE_FX_FIT_PORT:-8099}
+      VOICE_FX_MAX_PARALLEL: ${VOICE_FX_MAX_PARALLEL:-0}
+      VOICE_FX_FIT_WORKERS: ${VOICE_FX_FIT_WORKERS:-}
+      VOICE_FX_FIT_THREADS: ${VOICE_FX_FIT_THREADS:-}
+      VOICE_FX_DEVICE: ${VOICE_FX_FIT_DEVICE:-cuda}
+      VOICE_FX_FIT_BATCH_SEC: ${VOICE_FX_FIT_BATCH_SEC:-}
+      VOICE_FX_FIT_PARALLEL: ${VOICE_FX_FIT_PARALLEL:-2}
+    ports:
+      - '${VOICE_FX_FIT_PUBLISH_PORT:-8099}:${VOICE_FX_FIT_PORT:-8099}'
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:${VOICE_FX_FIT_PORT:-8099}/health']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

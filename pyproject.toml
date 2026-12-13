@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voice-fx-server"
-version = "0.7.2"
+version = "0.7.3"
 description = "Voice effects for TTS takes as chains of Praat and numpy/scipy steps, acoustic measures of a take, and effects fitted to original takes by their AFx-Rep style"
 readme = "README.md"
 # Praat, which does the formant and pitch work, is GPL; so is this service.
