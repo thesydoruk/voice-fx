@@ -2,7 +2,8 @@
 # effects and analyses together (default: one per core). A fit (POST /v1/match-effect) runs in
 # VOICE_FX_FIT_WORKERS processes (default a quarter of the cores) of VOICE_FX_FIT_THREADS
 # threads (default 4), each holding the AFx-Rep encoder (~0.75 GB).
-# With a video card add compose.gpu.yml: the fit then takes about a minute instead of five.
+# With a video card add compose.gpu.yml: the fit then takes about a minute instead of five;
+# compose.fit.yml instead gives the matching its own service on the card.
 name: voice-fx
 services:
   server:

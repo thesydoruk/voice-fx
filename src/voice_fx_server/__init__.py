@@ -1,4 +1,4 @@
 """HTTP service: Praat over a voice take — voice effects, acoustic measures, and effects fitted
 to original takes."""
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"

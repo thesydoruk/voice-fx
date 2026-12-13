@@ -205,6 +205,14 @@ With an NVIDIA card (effect matching only):
 docker compose -f compose.yml -f compose.gpu.yml up -d --build
 ```
 
+Where the card is shared with larger models and a scheduler decides who holds it, load
+`compose.fit.yml` instead: `server` stays on the processor (port 8098), and a second service,
+`fit` (port 8099), does the matching on the card and can be started and stopped by itself.
+
+```sh
+docker compose -f compose.yml -f compose.fit.yml up -d --build
+```
+
 ## Tests
 
 ```sh
