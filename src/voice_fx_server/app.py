@@ -65,6 +65,7 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
     # one did 127, six processes 249. A process starts when the first take needs it.
     analysts = ProcessPoolExecutor(max_workers=parallel, mp_context=multiprocessing.get_context("spawn"))
     fits = FitJobs(fit_runner or _run_fit)
+    device = style.wanted_device()  # a wrong VOICE_FX_DEVICE stops the service at start
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -85,7 +86,7 @@ def create_app(max_parallel: int | None = None, fit_runner: Callable[..., dict] 
             "defaults": asdict(EffectParams()),
             "steps": {name: {key: asdict(spec) for key, spec in params.items()} for name, params in STEPS.items()},
             "formats": sorted(FORMATS),
-            "match_effect": {"available": fit_ready(), "model": style.MODEL_ID, "fitter": FITTER_ID,
+            "match_effect": {"available": fit_ready(), "model": style.MODEL_ID, "fitter": FITTER_ID, "device": device,
                     "blocks": sorted(fitspace.strengths(fitspace.off_vector())), "defaults": asdict(FitOptions())},
         }
 

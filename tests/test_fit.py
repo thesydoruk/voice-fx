@@ -119,3 +119,36 @@ def test_fit_keeps_to_the_allowed_blocks_and_a_fixed_pitch():
     assert result["chain"][0] == {"type": "voice", "formant": 1.0, "pitch": 1.0, "range": 0.0, "sub_db": -120.0}
     assert all(step["type"] in ("voice", "peak", "reverb") for step in result["chain"])
     assert result["options"]["blocks"] == ("peak", "reverb")
+
+
+def band_rows(rows: np.ndarray, rate: int) -> np.ndarray:
+    return np.stack([bands(row.astype(np.float64), rate) for row in rows])
+
+
+def test_fit_with_batches_embedded_apart_from_the_workers():
+    """The video card's path: the workers render, the candidates of a sample are embedded as rows."""
+    phone = check_chain([{"type": "band", "low_hz": 400, "high_hz": 2800, "order": 2}])
+    originals = [(run_chain(voice(125.0, 1.1), RATE, phone), RATE), (run_chain(voice(150.0, 0.9), RATE, phone), RATE)]
+    clean = [(voice(110.0, 1.2), RATE), (voice(140.0, 1.0), RATE)]
+    options = FitOptions(iterations=15, population=8, blocks=("band",))
+    seen = []
+
+    def rows(batch, rate):
+        seen.append(batch.shape)
+        return band_rows(batch, rate)
+
+    result = fit(originals, clean, options, workers=0, batch_embedder=rows)
+    assert "band" in result["blocks"] and result["distance"]["after"] < 0.5 * result["distance"]["before"]
+    assert len(result["distance"]["perSample"]) == 2
+    # two originals one by one, "before" and "start" as rows of two, then a row per candidate
+    assert seen[:2] == [(1, len(originals[0][0])), (1, len(originals[1][0]))]
+    assert seen[2][0] == 2 and {shape[0] for shape in seen[4:]} == {8}
+    # the same search as the path where every worker embeds what it renders
+    same = fit(originals, clean, options, embedder=bands)
+    assert result["history"] == same["history"] and result["chain"] == same["chain"]
+
+
+def test_fit_renders_in_worker_processes_for_the_card():
+    x = [(voice(seconds=0.6), RATE)]
+    result = fit(x, x, FitOptions(iterations=2, population=4, blocks=("band",)), workers=2, batch_embedder=band_rows)
+    assert len(result["history"]) == 2 and result["device"] == "cpu"

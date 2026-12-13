@@ -26,9 +26,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-# torch from the CPU index first: from PyPI it would bring the CUDA build (gigabytes).
+# torch from the CPU index by default: from PyPI it would bring the CUDA build (gigabytes).
+# compose.gpu.yml builds with the CUDA 12.8 index instead, for effect matching on a video card.
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+    pip install --index-url ${TORCH_INDEX} torch torchaudio
 # Dependencies first, against an empty package, so a code change rebuilds in seconds.
 COPY pyproject.toml README.md ./
 RUN --mount=type=cache,target=/root/.cache/pip \

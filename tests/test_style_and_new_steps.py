@@ -45,6 +45,22 @@ def test_style_network_loads_its_own_weights(tmp_path):
     try:
         style.load(str(tmp_path / "enc.pt"))
         e = style.embed(voice(seconds=1.0), RATE)
+        rows = style.embed_rows(np.stack([voice(seconds=1.0), 0.5 * voice(140.0, 1.0)]), RATE)
+        assert style.device_in_use() == "cpu"
     finally:
         style._encoder = None
     assert e.shape == (512,) and np.linalg.norm(e) == pytest.approx(1.0)
+    # a row of a batch is the take's own vector, whatever shares the batch with it
+    assert rows.shape == (2, 512) and rows[0] == pytest.approx(e, abs=1e-6)
+
+
+def test_device_is_read_from_the_environment(monkeypatch):
+    from voice_fx_server import style
+
+    monkeypatch.delenv("VOICE_FX_DEVICE", raising=False)
+    assert style.wanted_device() == "cpu"
+    monkeypatch.setenv("VOICE_FX_DEVICE", "Auto")
+    assert style.wanted_device() == "auto"
+    monkeypatch.setenv("VOICE_FX_DEVICE", "gpu")
+    with pytest.raises(ValueError, match="VOICE_FX_DEVICE"):
+        style.wanted_device()

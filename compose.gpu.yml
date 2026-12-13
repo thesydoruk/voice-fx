@@ -1,0 +1,26 @@
+# Effect matching on a video card: load this file after compose.yml.
+#
+#   docker compose -f compose.yml -f compose.gpu.yml up -d --build
+#
+# The image is built with torch from the CUDA 12.8 index (an RTX 50 needs 12.8 or later) and
+# is several GB larger. VOICE_FX_DEVICE=auto takes the card when there is room on it for the
+# AFx-Rep encoder and falls back to the processor when there is not, so the service can share
+# a card with models that come and go. The card is used only while a fit runs: about 2 GB for
+# VOICE_FX_FIT_BATCH_SEC seconds of audio in a batch (default 240), freed when the fit ends.
+# With the card the fit's workers only run effect chains, one per core (VOICE_FX_FIT_WORKERS).
+services:
+  server:
+    image: voice-fx:gpu
+    build:
+      args:
+        TORCH_INDEX: ${VOICE_FX_TORCH_INDEX:-https://download.pytorch.org/whl/cu128}
+    environment:
+      VOICE_FX_DEVICE: ${VOICE_FX_DEVICE:-auto}
+      VOICE_FX_FIT_BATCH_SEC: ${VOICE_FX_FIT_BATCH_SEC:-}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

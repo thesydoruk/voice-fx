@@ -10,8 +10,15 @@ ear it added nothing that was not in the original.
 All takes are brought to the lowest sample rate among them (at most 48 kHz) before anything,
 so a difference in bandwidth between the files is not mistaken for a filter.
 
-The candidates of one iteration are scored in a pool of processes, each with its own copy of
-the encoder (about 300 MB). Pitch-range variants of the samples (Praat) are made once.
+The candidates of one iteration are scored in a pool of processes. Pitch-range variants of
+the samples (Praat) are made once.
+
+On the processor every worker holds its own copy of the encoder (about 300 MB) and scores what
+it renders. With a video card (``VOICE_FX_DEVICE``) the workers only run the chains, one per
+core, and a process of its own embeds the candidates of each take as one batch on the card;
+it ends with the fit, so the card's memory is free again between fits. Measured 2026-12-13:
+the encoder was 81 % of a fit's time on the processor, and one fit of four takes went from
+about half an hour to 84 s on the same four cores.
 """
 
 from __future__ import annotations
@@ -99,38 +106,57 @@ def check_inputs(originals: list, synthesized: list) -> None:
                 raise ValueError(f"every {name} take must be {MIN_SEC}-{MAX_SEC} s")
 
 
-# --- the worker side: one process scores candidates -------------------------------------------
+# --- the worker side: one process renders candidates, and scores them unless a card does ------
 
 _state: dict = {}
 
 
-def _init(state: dict, model_path: str | None, threads: int | None, embedder: Callable | None = None) -> None:
+def _init(state: dict, model_path: str | None, threads: int | None, embedder: Callable | None = None,
+          render_only: bool = False) -> None:
     _state.clear()
     _state.update(state)
     _state["embed"] = embedder or style.embed
-    if embedder is None:
+    if embedder is None and not render_only:
         style.load(model_path, threads)
+
+
+def _init_card(model_path: str | None, device: str) -> None:
+    style.load(model_path, None, device)
 
 
 def _embed_one(wave: np.ndarray) -> np.ndarray:
     return _state["embed"](wave, _state["rate"])
 
 
-def _score(task) -> tuple[float, float, list[float]]:
-    """(cost, mean distance, distance per sample) of a knob vector against a target; with a
-    third item true, of the samples as they are (no effect, not even a fixed pitch range)."""
-    u, target, *raw = task
-    u, level = _settle(u, _state["options"])
-    if raw and raw[0]:
-        u, level = fitspace.off_vector(), 1.0
+def _knobs(u, raw: bool, options: FitOptions) -> tuple[np.ndarray, float]:
+    """The knobs as the chain uses them and the pitch range; ``raw`` = the samples as they are
+    (no effect, not even a fixed pitch range)."""
+    return (fitspace.off_vector(), 1.0) if raw else _settle(u, options)
+
+
+def _render_sample(task) -> np.ndarray:
+    """One sample through the chain of a knob vector."""
+    u, raw, index = task
+    u, level = _knobs(u, raw, _state["options"])
     chain = check_chain(fitspace.to_chain(u, _state["rate"], with_voice=False) or [{"type": "noise", "level_db": -90}])
-    per = []
-    for variants in _state["pitched"]:
-        y = run_chain(variants[level], _state["rate"], chain)
-        per.append(style.distance(_state["embed"](y, _state["rate"]), target))
+    return run_chain(_state["pitched"][index][level], _state["rate"], chain)
+
+
+def _render_for_card(task) -> np.ndarray:
+    return _render_sample(task).astype(np.float32)
+
+
+def _priced(u: np.ndarray, per: list[float], options: FitOptions) -> tuple[float, float, list[float]]:
     mean = float(np.mean(per))
-    o = _state["options"]
-    return fitspace.cost(mean, u, o.penalty, o.max_blocks, o.block_cost), mean, per
+    return fitspace.cost(mean, u, options.penalty, options.max_blocks, options.block_cost), mean, per
+
+
+def _score(task) -> tuple[float, float, list[float]]:
+    """(cost, mean distance, distance per sample) of a knob vector against a target."""
+    u, raw, target = task
+    per = [style.distance(_state["embed"](_render_sample((u, raw, index)), _state["rate"]), target)
+           for index in range(len(_state["pitched"]))]
+    return _priced(_knobs(u, raw, _state["options"])[0], per, _state["options"])
 
 
 def _settle(u, options: FitOptions) -> tuple[np.ndarray, float]:
@@ -152,6 +178,75 @@ class _InProcess:
 
     def shutdown(self, *_, **__):
         pass
+
+
+class _WorkerScoring:
+    """Every worker embeds what it renders (the processor)."""
+
+    device = "cpu"
+
+    def __init__(self, pool):
+        self.pool = pool
+
+    def embed(self, waves: list[np.ndarray]) -> list[np.ndarray]:
+        return list(self.pool.map(_embed_one, waves))
+
+    def score(self, tasks: list[tuple], target: np.ndarray) -> list[tuple[float, float, list[float]]]:
+        return list(self.pool.map(_score, [(u, raw, target) for u, raw in tasks]))
+
+    def close(self) -> None:
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+class _CardScoring:
+    """The workers render, one sample of one candidate each; ``embed_rows`` (the card's
+    process) embeds each sample's candidates as one batch."""
+
+    def __init__(self, pool, embed_rows: Callable[[np.ndarray, int], np.ndarray], state: dict, card=None):
+        self.pool, self.embed_rows, self.card = pool, embed_rows, card
+        self.rate, self.options, self.samples = state["rate"], state["options"], len(state["pitched"])
+        self.device = "cuda" if card is not None else "cpu"
+
+    def embed(self, waves: list[np.ndarray]) -> list[np.ndarray]:
+        return [self.embed_rows(np.asarray(w, dtype=np.float32)[None, :], self.rate)[0] for w in waves]
+
+    def score(self, tasks: list[tuple], target: np.ndarray) -> list[tuple[float, float, list[float]]]:
+        jobs = [(u, raw, index) for index in range(self.samples) for u, raw in tasks]
+        rendered = list(self.pool.map(_render_for_card, jobs))
+        per = np.empty((len(tasks), self.samples))
+        for index in range(self.samples):
+            rows = np.stack(rendered[index * len(tasks):(index + 1) * len(tasks)])
+            per[:, index] = 1.0 - self.embed_rows(rows, self.rate) @ target
+        return [_priced(_knobs(u, raw, self.options)[0], row.tolist(), self.options) for (u, raw), row in zip(tasks, per)]
+
+    def close(self) -> None:
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        if self.card is not None:
+            try:
+                self.device = self.card.submit(style.device_in_use).result()
+            except Exception:  # noqa: BLE001 - the card's process is gone: nothing to ask
+                pass
+            # Waited for: the card's memory is free when the fit answers.
+            self.card.shutdown(wait=True, cancel_futures=True)
+
+
+def _card(device: str):
+    """A process holding the encoder on the video card, or ``None`` when it ended up on the
+    processor (``auto`` without a card, or without room on it)."""
+    card = ProcessPoolExecutor(1, mp_context=get_context("spawn"), initializer=_init_card,
+                               initargs=(style.model_path(), device))
+    try:
+        if card.submit(style.device_in_use).result() == "cuda":
+            return card
+    except BaseException:
+        card.shutdown(wait=False, cancel_futures=True)
+        raise
+    card.shutdown(wait=True)
+    return None
+
+
+def _card_rows(card) -> Callable[[np.ndarray, int], np.ndarray]:
+    return lambda rows, rate: card.submit(style.embed_rows, rows, rate).result()
 
 
 def _pitched(samples: list[np.ndarray], rate: int, options: FitOptions) -> list[dict[float, np.ndarray]]:
@@ -178,11 +273,18 @@ def fit(
     *,
     workers: int | None = None,
     threads: int | None = None,
+    device: str | None = None,
     embedder: Callable | None = None,
+    batch_embedder: Callable[[np.ndarray, int], np.ndarray] | None = None,
     progress: Callable[[dict], None] = lambda _: None,
     cancelled: Callable[[], bool] = lambda: False,
 ) -> dict:
-    """The fitted chain and what it achieved. ``embedder`` (tests) replaces AFx-Rep in-process."""
+    """The fitted chain and what it achieved.
+
+    ``device`` is where the encoder runs (default :func:`style.wanted_device`). ``embedder``
+    (tests) replaces AFx-Rep in-process, take by take; ``batch_embedder`` (tests) replaces the
+    card's process, rows of one take at a time.
+    """
     import cma
 
     options.check()
@@ -192,21 +294,40 @@ def fit(
     origs, samples = waves[: len(originals)], waves[len(originals):]
     progress({"stage": "pitch"})
     state = {"rate": rate, "pitched": _pitched(samples, rate, options), "options": options}
-    workers = 0 if embedder is not None else (workers if workers is not None else max(1, (os.cpu_count() or 4) // 4))
-    if workers == 0:
+    cores = os.cpu_count() or 4
+    spawn = get_context("spawn")
+    card = None
+    if embedder is None and batch_embedder is None and (device or style.wanted_device()) != "cpu":
+        progress({"stage": "model"})
+        card = _card(device or style.wanted_device())
+    if embedder is not None:
         _init(state, None, threads, embedder)
-        pool = _InProcess()
+        scoring: _WorkerScoring | _CardScoring = _WorkerScoring(_InProcess())
+    elif card is not None or batch_embedder is not None:
+        # The workers hold no model and each chain runs on one core: a worker per core.
+        count = workers if workers is not None else cores
+        if count == 0:
+            _init(state, None, None, render_only=True)
+            pool = _InProcess()
+        else:
+            pool = ProcessPoolExecutor(count, mp_context=spawn, initializer=_init, initargs=(state, None, None, None, True))
+        scoring = _CardScoring(pool, batch_embedder or _card_rows(card), state, card)
     else:
-        pool = ProcessPoolExecutor(workers, mp_context=get_context("spawn"), initializer=_init,
-                                   initargs=(state, style.model_path(), threads))
+        count = workers if workers is not None else max(1, cores // 4)
+        if count == 0:
+            _init(state, None, threads)
+            scoring = _WorkerScoring(_InProcess())
+        else:
+            scoring = _WorkerScoring(ProcessPoolExecutor(count, mp_context=spawn, initializer=_init,
+                                                         initargs=(state, style.model_path(), threads)))
     try:
         progress({"stage": "target"})
-        target_parts = list(pool.map(_embed_one, origs))
+        target_parts = scoring.embed(origs)
         target = np.mean(target_parts, axis=0)
         target /= np.linalg.norm(target) or 1.0
         spread = [round(style.distance(e, target), 4) for e in target_parts]
         off = fitspace.off_vector()
-        before, start = list(pool.map(_score, [(off, target, True), (off, target)]))
+        before, start = scoring.score([(off, True), (off, False)], target)
         es = cma.CMAEvolutionStrategy(off.tolist(), options.sigma, {"bounds": [0, 1], "popsize": options.population,
                                                           "maxiter": options.iterations, "seed": options.seed,
                                                           "verbose": -9})
@@ -216,7 +337,7 @@ def fit(
             if cancelled():
                 raise InterruptedError("cancelled")
             xs = es.ask()
-            scored = list(pool.map(_score, [(x, target) for x in xs]))
+            scored = scoring.score([(x, False) for x in xs], target)
             es.tell(xs, [s[0] for s in scored])
             i = int(np.argmin([s[0] for s in scored]))
             if scored[i][0] < best[0]:
@@ -225,7 +346,7 @@ def fit(
             progress({"stage": "search", "iteration": len(history), "iterations": options.iterations,
                       "cost": round(best[0], 4), "distance": round(best[1], 4)})
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        scoring.close()
     gated, level = _settle(best_u, options)
     chain = fitspace.to_chain(gated, rate, pitch=level)
     blocks = fitspace.active(gated)
@@ -242,6 +363,7 @@ def fit(
         "rate": rate,
         "model": style.MODEL_ID,
         "fitter": FITTER_ID,
+        "device": scoring.device,
         "options": asdict(options),
         "seconds": round(time.time() - started, 1),
     }

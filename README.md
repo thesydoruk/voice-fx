@@ -17,12 +17,13 @@ written for:
   new voice sound processed like the originals. The chain is then put over every Fish Speech
   take of that speaker with `/v1/apply-effect`.
 
-No GPU: Praat ([parselmouth](https://github.com/YannickJadoul/Parselmouth)) does the pitch,
-formant and whisper work and the measuring; the rest is filters, delays and sums written on
-numpy and scipy. Only the fit uses a model, the
+No GPU is needed: Praat ([parselmouth](https://github.com/YannickJadoul/Parselmouth)) does the
+pitch, formant and whisper work and the measuring; the rest is filters, delays and sums
+written on numpy and scipy. Only the fit uses a model, the
 [AFx-Rep](https://huggingface.co/csteinmetz1/afx-rep) encoder of
-[ST-ITO](https://github.com/csteinmetz1/st-ito), on the processor. The service keeps nothing
-on disk.
+[ST-ITO](https://github.com/csteinmetz1/st-ito); it runs on the processor, or on a video card
+when the service is given one (`compose.gpu.yml`), which makes a fit several times shorter.
+The service keeps nothing on disk.
 
 ## API
 
@@ -131,7 +132,8 @@ done, `result`:
   "distance": {"before": 0.7607, "after": 0.197, "perSample": [{"before": 0.6733, "after": 0.1557}, "…"],
                "originalsToTarget": [0.0183, 0.0131, 0.0218, 0.0207]},
   "cost": 0.2796, "history": [0.6387, "…"], "rate": 22050,
-  "model": "afx-rep-6582cb5", "fitter": "cma-sparse-1", "options": {"iterations": 40, "…": "…"}, "seconds": 272.0
+  "model": "afx-rep-6582cb5", "fitter": "cma-sparse-1", "device": "cpu",
+  "options": {"iterations": 40, "…": "…"}, "seconds": 272.0
 }
 ```
 
@@ -161,6 +163,21 @@ workers of 4 threads (a 32-core machine), the container at 4.7 GB at its peak. W
 0.75 GB. Without
 the model file (`VOICE_FX_STYLE_MODEL`, built into the image) the route answers 503.
 
+On the processor the encoder is where the time goes: 81 % of a fit, 0.55 s per vector on four
+threads against 0.12 s for the chain (measured 2026-12-13). With a video card
+(`VOICE_FX_DEVICE=auto` or `cuda`, set by `compose.gpu.yml`) the workers only run the chains,
+one per core, and a process of its own embeds the candidates of each take as one batch: an
+RTX 5090 did an iteration's 64 vectors in 0.1 s where four processor threads took 37 s, with
+distances equal to the fifth decimal. One fit of four takes (44 s of audio) took 84 s on four
+cores with the card; the same fit on the processor alone was stopped at 11 of 40 iterations
+after 489 s. The card's process ends with the fit, so its memory (about 2 GB for
+`VOICE_FX_FIT_BATCH_SEC` = 240 s of audio in a batch) is free between fits. `auto` uses the
+processor when there is no card or no room on it; when the card fills up during a fit the
+batch is halved, and at one take the encoder moves to the processor and the fit finishes
+there. The result says where the encoder ran (`device`), `GET /info` what was asked for.
+Whether the card and the processor end a search on the same chain was not compared: the
+vectors agree, but CMA-ES follows differences in the sixth decimal.
+
 `GET /health` answers 200 as soon as the process is up. `GET /info` lists the creature
 defaults, the steps, the `analyzer`, and under `match_effect` whether effect matching is available.
 
@@ -177,6 +194,12 @@ curl -sf -F audio=@take.wav http://127.0.0.1:8098/v1/apply-effect -o take.fx.wav
 
 The effect needs about a second of one core for a 4 s take. `VOICE_FX_MAX_PARALLEL` caps the
 clips processed at once, effects and analyses together (default: one per core).
+
+With an NVIDIA card (effect matching only):
+
+```sh
+docker compose -f compose.yml -f compose.gpu.yml up -d --build
+```
 
 ## Tests
 

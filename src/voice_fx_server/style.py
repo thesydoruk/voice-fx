@@ -13,20 +13,45 @@ same periodic Hann DFT, and the mel matrix is the checkpoint's own. Weights: the
 ``python -m voice_fx_server.style convert <afx-rep.ckpt> <out.pt>`` at image build.
 
 torch is imported on first use, so the effect and analysis routes never load it.
+
+The encoder runs on the processor or on a video card (``VOICE_FX_DEVICE``: ``cpu``, ``cuda``
+or ``auto``). The card gives the same vectors (distances agree to the fifth decimal in
+float32, measured 2026-12-13 on an RTX 5090) about 350 times faster when the candidates of
+one take go through it as one batch: :func:`embed_rows`.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 MODEL_RATE = 48000
 WINDOW, HOP, MELS = 2048, 1024, 128
 DEFAULT_PATH = "/opt/voice-fx/afx-rep-encoder.pt"
 #: Names the model in results, so a stored effect says what it was fitted against.
 MODEL_ID = "afx-rep-6582cb5"
+DEVICES = ("cpu", "cuda", "auto")
+#: Seconds of audio in one batch on the card: 16 takes of 15 s took 1.9 GB of its memory.
+BATCH_SEC = 240.0
+
+
+def wanted_device() -> str:
+    """``VOICE_FX_DEVICE``: ``cpu`` (default), ``cuda`` (fail without a card) or ``auto``
+    (the card when torch sees one with room for the model, the processor otherwise)."""
+    value = os.environ.get("VOICE_FX_DEVICE", "").strip().lower() or "cpu"
+    if value not in DEVICES:
+        raise ValueError(f"VOICE_FX_DEVICE must be one of {DEVICES}")
+    return value
+
+
+def batch_seconds() -> float:
+    value = os.environ.get("VOICE_FX_FIT_BATCH_SEC", "")
+    return float(value) if value else BATCH_SEC
 
 
 def model_path() -> str:
@@ -79,11 +104,13 @@ def _network():
 
 
 _encoder = None
+_device = "cpu"
 
 
-def load(path: str | None = None, threads: int | None = None):
-    """The encoder, loaded once per process."""
-    global _encoder
+def load(path: str | None = None, threads: int | None = None, device: str = "cpu"):
+    """The encoder, loaded once per process. ``device`` as :func:`wanted_device` gives it:
+    ``auto`` falls back to the processor when there is no card or no room on it."""
+    global _encoder, _device
     if _encoder is None:
         import torch
 
@@ -91,26 +118,83 @@ def load(path: str | None = None, threads: int | None = None):
             torch.set_num_threads(threads)
         model = _network()
         model.load_state_dict(torch.load(path or model_path(), map_location="cpu", weights_only=True))
-        _encoder = model.eval()
+        model = model.eval()
+        _device = "cpu"
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("VOICE_FX_DEVICE=cuda, but torch sees no video card")
+        if device in ("cuda", "auto") and torch.cuda.is_available():
+            try:
+                model = model.cuda()
+                _device = "cuda"
+            except torch.cuda.OutOfMemoryError:
+                if device == "cuda":
+                    raise
+                log.warning("no room for the style model on the video card: using the processor")
+        _encoder = model
     return _encoder
+
+
+def device_in_use() -> str:
+    """Where this process's encoder is now: ``cuda`` or ``cpu``."""
+    return _device
+
+
+def _forward(x, rate: int):
+    """Unit vectors (float64 numpy) of a batch of equal-length rows already on the model's device."""
+    import torch
+    import torchaudio
+
+    # The resampler is st_ito's own: AFx-Rep hears the difference between resamplers
+    # (cosine 0.94 against scipy's polyphase one on 22 kHz takes).
+    if rate != MODEL_RATE:
+        x = torchaudio.functional.resample(x, int(rate), MODEL_RATE)
+    x = x / x.abs().amax(dim=1, keepdim=True).clamp(min=1e-8)
+    e = torch.nan_to_num(_encoder(x).double())
+    norm = e.norm(dim=1, keepdim=True)
+    return (e / torch.where(norm > 0, norm, torch.ones_like(norm))).cpu().numpy()
 
 
 def embed(wave: np.ndarray, rate: int) -> np.ndarray:
     """Unit-length style vector of mono float samples."""
-    import torch
-    import torchaudio
+    return embed_rows(np.asarray(wave, dtype=np.float32)[None, :], rate)[0]
 
-    model = load()
-    x = torch.from_numpy(np.asarray(wave, dtype=np.float32))[None, :]
-    with torch.no_grad():
-        # The resampler is st_ito's own: AFx-Rep hears the difference between resamplers
-        # (cosine 0.94 against scipy's polyphase one on 22 kHz takes).
-        if rate != MODEL_RATE:
-            x = torchaudio.functional.resample(x, int(rate), MODEL_RATE)
-        x = x / x.abs().max().clamp(min=1e-8)
-        e = model(x)[0].double().numpy()
-    e = np.nan_to_num(e)
-    return e / (np.linalg.norm(e) or 1.0)
+
+def embed_rows(rows: np.ndarray, rate: int, budget_sec: float | None = None) -> np.ndarray:
+    """Unit-length style vectors of equal-length takes, one per row.
+
+    On the card the rows go through in batches of at most ``budget_sec`` seconds of audio
+    (default :func:`batch_seconds`). When the card runs out of memory the batch is halved; when
+    a single row does not fit either, the encoder moves to the processor for good and says so:
+    the vectors are the same, so a fit can finish there.
+    """
+    global _encoder, _device
+    import torch
+
+    load()
+    rows = np.asarray(rows, dtype=np.float32)
+    if _device == "cpu":
+        with torch.no_grad():
+            return np.concatenate([_forward(torch.from_numpy(row[None, :]), rate) for row in rows])
+    seconds = rows.shape[1] / rate
+    step = max(1, min(len(rows), int((budget_sec or batch_seconds()) // max(seconds, 1e-6))))
+    out: list[np.ndarray] = []
+    done = 0
+    while done < len(rows):
+        try:
+            with torch.no_grad():
+                out.append(_forward(torch.from_numpy(rows[done:done + step]).cuda(), rate))
+            done += step
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            if step > 1:
+                step //= 2
+                continue
+            log.warning("the video card is out of memory: the style model moves to the processor")
+            _encoder = _encoder.cpu()
+            _device = "cpu"
+            torch.cuda.empty_cache()
+            return np.concatenate([*out, embed_rows(rows[done:], rate)])
+    return np.concatenate(out)
 
 
 def distance(a: np.ndarray, b: np.ndarray) -> float:
